@@ -1,37 +1,49 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
-import pickle
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import accuracy_score
 
-st.title("🏦 Loan Prediction System")
+st.set_page_config(page_title="Loan Prediction", layout="wide")
 
-# Session state for model
+st.title("🏦 Loan Approval Prediction System")
+
+# Session state
 if "model" not in st.session_state:
     st.session_state.model = None
 if "encoders" not in st.session_state:
     st.session_state.encoders = {}
+if "feature_columns" not in st.session_state:
+    st.session_state.feature_columns = None
 
-# Upload dataset
+
+# Upload Dataset
 uploaded_file = st.file_uploader("Upload Loan Dataset (CSV)", type=["csv"])
 
 if uploaded_file is not None:
     df = pd.read_csv(uploaded_file)
-    st.write("Dataset Preview:")
+
+    st.subheader("Dataset Preview")
     st.dataframe(df.head())
 
     if st.button("Train Model"):
         df_train = df.copy()
 
-        # Encode categorical columns
         encoders = {}
-        for col in df_train.select_dtypes(include="object").columns:
-            le = LabelEncoder()
-            df_train[col] = le.fit_transform(df_train[col])
-            encoders[col] = le
+
+        # Encode only categorical FEATURES (NOT target)
+        for col in df_train.columns:
+            if df_train[col].dtype == "object" and col != "Loan_Status":
+                le = LabelEncoder()
+                df_train[col] = le.fit_transform(df_train[col])
+                encoders[col] = le
+
+        # Encode target separately
+        target_encoder = LabelEncoder()
+        df_train["Loan_Status"] = target_encoder.fit_transform(df_train["Loan_Status"])
+        encoders["Loan_Status"] = target_encoder
 
         X = df_train.drop("Loan_Status", axis=1)
         y = df_train["Loan_Status"]
@@ -46,10 +58,12 @@ if uploaded_file is not None:
         y_pred = model.predict(X_test)
         acc = accuracy_score(y_test, y_pred)
 
-        st.success(f"Model Trained Successfully! Accuracy: {acc*100:.2f}%")
+        st.success(f"✅ Model Trained Successfully! Accuracy: {acc*100:.2f}%")
 
         st.session_state.model = model
         st.session_state.encoders = encoders
+        st.session_state.feature_columns = X.columns
+
 
 # Prediction Section
 if st.session_state.model is not None:
@@ -78,13 +92,17 @@ if st.session_state.model is not None:
             "Property_Area": Property_Area
         }])
 
-        # Apply encoders
-        for col, le in st.session_state.encoders.items():
-            input_data[col] = le.transform(input_data[col])
+        # Apply encoders ONLY to feature columns
+        for col in input_data.columns:
+            if col in st.session_state.encoders:
+                input_data[col] = st.session_state.encoders[col].transform(input_data[col])
 
         prediction = st.session_state.model.predict(input_data)
 
-        if prediction[0] == 1:
+        # Decode prediction
+        result = st.session_state.encoders["Loan_Status"].inverse_transform(prediction)
+
+        if result[0] == "Approved":
             st.success("✅ Loan Approved")
         else:
             st.error("❌ Loan Not Approved")
